@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My AI Voice Studio</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: #0f172a;
+      color: #f8fafc;
+      margin: 0;
+      padding: 20px;
+      display: flex;
+      justify-content: center;
+    }
+    .card {
+      background: #1e293b;
+      width: 100%;
+      max-width: 560px;
+      padding: 24px;
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    .sub { color: #94a3b8; font-size: 13px; margin-bottom: 20px; }
+    .section {
+      background: #0f172a;
+      padding: 16px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+      border: 1px solid #334155;
+    }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+    button {
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 14px;
+      transition: 0.2s;
+    }
+    .btn-gen { background: #3b82f6; color: white; width: 100%; padding: 12px; font-size: 15px; }
+    .btn-del { background: #dc2626; color: white; font-size: 12px; padding: 6px 12px; }
+    .btn-gen:disabled { background: #334155; cursor: not-allowed; }
+    button:hover:not(:disabled) { opacity: 0.9; }
+    textarea, select, input[type="file"] {
+      width: 100%;
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 14px;
+    }
+    textarea { min-height: 120px; resize: vertical; }
+    audio { width: 100%; margin-top: 12px; }
+    .status { font-size: 13px; color: #38bdf8; margin-top: 10px; min-height: 18px; }
+    .badge {
+      display: inline-block;
+      background: #064e3b;
+      color: #6ee7b7;
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 99px;
+      margin-bottom: 12px;
+    }
+    .dl-link {
+      display: inline-block;
+      margin-top: 10px;
+      color: #60a5fa;
+      font-size: 14px;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .saved-box {
+      background: #172554;
+      border: 1px solid #1d4ed8;
+      padding: 10px;
+      border-radius: 8px;
+      margin-top: 10px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>AI Voice Studio</h1>
+    <div class="badge">1-Time Upload • Auto Saved</div>
+    <p class="sub">Apni recording sirf 1 baar upload karein. Agli baar se seedha script likh kar audio banayein.</p>
+
+    <!-- Step 1: Upload & Save Voice -->
+    <div class="section">
+      <label>1. Apni Awaj ki Recording Upload Karein (.mp3 / .wav)</label>
+      <input type="file" id="audioUpload" accept="audio/*" />
+
+      <div id="savedBox" class="saved-box">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:13px; color:#93c5fd;">Saved Voice: <b id="savedName">voice.mp3</b></span>
+          <button id="delBtn" class="btn-del">Change / Delete</button>
+        </div>
+        <audio id="samplePlayer" controls></audio>
+      </div>
+      <div id="recStatus" class="status"></div>
+    </div>
+
+    <!-- Step 2: Script -->
+    <div class="section">
+      <label for="scriptInput">2. Script Likhein (Hindi Devanagari me best result milega)</label>
+      <textarea id="scriptInput" placeholder="जैसे: आज हम बात करेंगे... म्यूचुअल फंड के बारे में।"></textarea>
+
+      <label for="langSelect" style="margin-top:12px;">Language</label>
+      <select id="langSelect">
+        <option value="hi">Hindi (hi)</option>
+        <option value="en">English (en)</option>
+      </select>
+    </div>
+
+    <!-- Step 3: Generate -->
+    <button id="genBtn" class="btn-gen">Generate Audio (Saved Awaj Me)</button>
+    <div id="genStatus" class="status"></div>
+    <audio id="outPlayer" controls style="display:none;"></audio>
+    <a id="dlLink" class="dl-link" download="my-ai-voice.wav" style="display:none;">⬇ Audio Download Karein</a>
+  </div>
+
+  <script type="module">
+    import { Client } from "https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js";
+
+    // IndexedDB setup to save voice file permanently in browser
+    const DB_NAME = "VoiceStudioDB";
+    const STORE_NAME = "voices";
+    let savedBlob = null;
+
+    const audioUpload = document.getElementById("audioUpload");
+    const savedBox = document.getElementById("savedBox");
+    const savedName = document.getElementById("savedName");
+    const samplePlayer = document.getElementById("samplePlayer");
+    const delBtn = document.getElementById("delBtn");
+    const recStatus = document.getElementById("recStatus");
+    const genBtn = document.getElementById("genBtn");
+    const genStatus = document.getElementById("genStatus");
+    const outPlayer = document.getElementById("outPlayer");
+    const dlLink = document.getElementById("dlLink");
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(STORE_NAME);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveVoiceToDB(file) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        tx.objectStore(STORE_NAME).put({ name: file.name, blob: file }, "myVoice");
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function loadVoiceFromDB() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const req = tx.objectStore(STORE_NAME).get("myVoice");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function deleteVoiceFromDB() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        tx.objectStore(STORE_NAME).delete("myVoice");
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    function showSavedVoice(name, blob) {
+      savedBlob = blob;
+      savedName.textContent = name;
+      samplePlayer.src = URL.createObjectURL(blob);
+      savedBox.style.display = "block";
+      audioUpload.style.display = "none";
+      recStatus.textContent = "Awaj save hai! Ab seedha script likh kar generate karein.";
+    }
+
+    // Load saved voice on page open
+    (async () => {
+      try {
+        const data = await loadVoiceFromDB();
+        if (data && data.blob) {
+          showSavedVoice(data.name, data.blob);
+        }
+      } catch (e) {
+        console.log("DB load error:", e);
+      }
+    })();
+
+    // Upload & Save
+    audioUpload.addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      await saveVoiceToDB(file);
+      showSavedVoice(file.name, file);
+    });
+
+    // Delete / Change saved voice
+    delBtn.addEventListener("click", async () => {
+      await deleteVoiceFromDB();
+      savedBlob = null;
+      savedBox.style.display = "none";
+      audioUpload.value = "";
+      audioUpload.style.display = "block";
+      recStatus.textContent = "Nayi recording upload karein.";
+    });
+
+    // Generate Audio via Free XTTS-v2 Space
+    genBtn.addEventListener("click", async () => {
+      const text = document.getElementById("scriptInput").value.trim();
+      const lang = document.getElementById("langSelect").value;
+
+      if (!savedBlob) {
+        genStatus.textContent = "Pehle apni awaj ki recording upload karein.";
+        return;
+      }
+      if (!text) {
+        genStatus.textContent = "Pehle script box me text likhein.";
+        return;
+      }
+
+      genBtn.disabled = true;
+      genStatus.textContent = "AI server se connect ho raha hai... (30–90 sec lag sakte hain)";
+      outPlayer.style.display = "none";
+      dlLink.style.display = "none";
+
+      try {
+        const client = await Client.connect("coqui/xtts");
+        const result = await client.predict("/predict", [
+          text,
+          lang,
+          savedBlob,
+          null,
+          false,
+          true,  // Cleanup reference voice (removes background noise)
+          false,
+          true
+        ]);
+
+        const audioData = result.data?.[1] || result.data?.[0];
+        const audioUrl = typeof audioData === "string" ? audioData : audioData?.url;
+
+        if (!audioUrl) throw new Error("Server se audio nahi mila. Thodi der baad try karein.");
+
+        outPlayer.src = audioUrl;
+        outPlayer.style.display = "block";
+        dlLink.href = audioUrl;
+        dlLink.style.display = "inline-block";
+        genStatus.textContent = "Audio taiyaar hai!";
+      } catch (err) {
+        genStatus.textContent = "Error: " + (err.message || "Free server busy hai, 1 minute baad retry karein.");
+      } finally {
+        genBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
